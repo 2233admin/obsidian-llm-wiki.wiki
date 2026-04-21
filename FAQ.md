@@ -1,171 +1,156 @@
 # FAQ
 
-Questions people have actually asked, or questions I expect to hear within the first few weeks of v2.0.0.
+First-draft FAQ. These are the questions the author predicts users will ask. The v2 answers below will be wrong in spots until real users actually ask questions; every wrong answer here becomes an issue and an edit. If you hit a question this page does not cover, open an issue -- that is the loop this page relies on.
 
 ---
 
-## Installation & setup
+## Setup and install
 
-### Do I need Obsidian installed?
-No. The MCP server runs on the filesystem only. Obsidian is an optional adapter, not a dependency. See [[Design-Rationale]] §1.
+### Does it need Obsidian running?
 
-### Do I need Python?
-Only if you want to run the compile pipeline (`compiler/*.py`). The MCP server alone is pure TypeScript + Node 20. The filesystem adapter + AI-Output sediment + lint + graph all work without Python.
+No. The `filesystem` adapter is always available and reads plain markdown. Obsidian is optional via the `obsidian` adapter, which requires the separate `obsidian-vault-bridge` plugin. If you never install that, you still get 90% of the surface.
 
-### Do I need a Postgres / vector DB?
-No. Two semantic-search adapters ship:
-- `memu` — Postgres + pgvector (use if you already run Curry-style memU).
-- `vaultbrain` — **pglite** (in-process SQLite-like + bge-m3 embeddings), zero external dependencies.
+### Do I need a vector database?
 
-You can skip both and use filesystem grep only. `query.unified` degrades gracefully with `unavailable: [...]`.
+No. The default stack is a compiled concept graph stored as files -- no Postgres, no pgvector, no Redis. If you want semantic similarity at scale, enable the optional `memU` adapter. See [[Adapter-Spec]].
 
-### Does it work on Windows?
-Yes. Tested on Windows 11 Pro + Git Bash + Node 20. One caveat: the compile pipeline calls `ripgrep`; install via `scoop install ripgrep` or equivalent.
+### What agent hosts does it work with?
 
-### What happens if I set `VAULT_MIND_VAULT_PATH` **and** have a `vault-mind.yaml` in cwd?
-The **env var wins.** This changed in v2.0.0 (was the other way around in v1). See [[Design-Rationale]] §6 and `CHANGELOG.md`.
+Anything that speaks MCP stdio transport. Tested with Claude Code, Codex CLI, OpenCode, Gemini CLI. `./setup --host <name>` installs the persona skills into that host's skills directory.
 
----
+### Windows, macOS, Linux?
 
-## Using with agents
+All three. Windows is the primary development target (author's machine). CI runs on Linux. macOS is tested manually. Path handling is `path.posix`-normalized internally; on Windows you can use forward or backward slashes.
 
-### Which MCP clients work?
-Any. The server speaks stdio JSON-RPC — the MCP standard. Tested with Claude Code, Codex CLI, OpenCode, Gemini CLI. Add via:
+### Python version?
 
-```bash
-# Claude Code
-claude mcp add obsidian-llm-wiki -- node /absolute/path/to/mcp-server/dist/index.js
-
-# generic
-# point your client at the built bundle: mcp-server/bundle.js
-```
-
-### Why are all mutating ops dry-run by default?
-Because LLMs hallucinate paths, and `vault.*` writes to your irreplaceable notes. Dry-run is the first layer; protected dirs and realpath guard are the other two. See [[Design-Rationale]] §5.
-
-### How do I make an agent actually write?
-Pass `dryRun: false` in the tool arguments:
-
-```jsonc
-{"name": "vault.create", "arguments": {
-  "path": "04-Research/new-note.md",
-  "content": "# New note\n",
-  "dryRun": false
-}}
-```
-
-### What are the 7 `vault-*` personas?
-Skills installed under `~/.claude/skills/` (or equivalent for your MCP client):
-
-| Persona | Verb | When to invoke |
-|---|---|---|
-| `vault-librarian` | **search** | "what do I know about X" |
-| `vault-architect` | **structure** | "is this vault well-organized" |
-| `vault-curator` | **review** | "what needs cleaning" |
-| `vault-gardener` | **seed** | "bootstrap a topic" |
-| `vault-historian` | **chronicle** | "what happened when" |
-| `vault-janitor` | **prune** | "delete with care" |
-| `vault-teacher` | **explain** | "explain this topic using my notes" |
-
-They are prompts + tool-selection policies, not MCP operations. See [[Design-Rationale]] §7.
+3.11+. The compiler is zero-dep and uses only stdlib. The MCP server is Node/TypeScript.
 
 ---
 
-## AI-Output sediment
+## Using it
 
-### Why does my AI-written note have 8 frontmatter fields?
-Provenance. `generated-by`, `agent`, `parent-query`, `source-nodes`, `status`, `scope`, `quarantine-state`, and `history[]` let you audit, trust-gate, and sweep agent-authored content. Full breakdown: [[Design-Rationale]] §3.
+### What do I type to use it?
 
-### What does `quarantine-state` do?
-`new` → `reviewed` → `promoted` → `discarded` is the trust lifecycle. New agent output is untrusted. Human review flips to `reviewed`. Promotion to canonical knowledge flips to `promoted`. The sweep (`vault.sweepAIOutput`) uses state to decide staleness and supersede.
+Once setup copies the skills, in Claude Code (or your MCP host): `/vault-librarian what do I know about X`. Five other personas: `vault-architect`, `vault-curator`, `vault-teacher`, `vault-historian`, `vault-janitor`. See `README.md` for the full table.
 
-### Why is `review-status` not in the frontmatter?
-Because it rides on an **Obsidian body tag** `#user-confirmed` instead. Body tags are cheaper to search, survive merge conflicts, and don't invalidate Obsidian's metadata cache on every edit. The `vault.writeAIOutput` op's `reviewStatus: "user-confirmed"` just appends the tag.
+### Why dry-run by default for writes?
 
-### What's the difference between scope values?
-- `project` — stays in-vault.
-- `global` — relevant across projects within this vault.
-- `cross-project` — promoted up to a memU graph layer if you have one.
-- `host-local` — never leaves this machine (e.g. contains machine-specific paths or credentials you wouldn't sync).
+Because an agent with write access to your vault will, at least once, propose a rewrite that you did not mean to approve. Dry-run default makes every `vault.create`, `vault.modify`, `vault.delete`, `vault.rename`, `vault.mkdir`, and `vault.append` emit a diff preview. You flip `dryRun: false` when you want the write to land. This is an axiom; see [[Rationale]] #2.
 
-### Will the sweep auto-delete my drafts?
-No. `vault.sweepAIOutput` flags **candidates** — stale drafts and supersede pairs. When `dry_run: false`, it flips `status: draft → stale` in place. **It never auto-deletes, never auto-supersedes.** Promotion to `discarded` is always manual.
+### Can I turn off dry-run globally?
 
----
+You can pass `dryRun: false` per call, and the `vault.batch` operation accepts a batch-level override. There is no "disable dry-run globally" flag. If you think you want one, you probably want the `vault-janitor` persona, which is designed for batch cleanup with human-reviewed dry-run diffs.
 
-## Compile pipeline
+### Which operation should I call for search?
 
-### What does `compile.py` actually do?
-Lifts raw `.md` streams into structured concept graphs. Stages:
+Three flavors, pick by intent:
 
-```
-raw/*.md
-  ─► kb_meta.py        (frontmatter + stats)
-  ─► extractor.py      (concepts + proper nouns)
-  ─► concept_graph.py  (wikilink graph + tag edges)
-  ─► link_discovery.py (suggested backlinks)
-  ─► evaluate.py       (contradiction / staleness)
-  ─► .compile/graph.json
-```
+- `vault.search` -- raw filesystem grep, unranked. Use when you know what string you want to find.
+- `query.search` -- filesystem-only ranked search. Same scoring as `query.unified` but one adapter.
+- `query.unified` -- weighted multi-adapter search. Use for "best answer anywhere".
 
-Output lives in `<vault>/.compile/graph.json`. The static graph viewer (`viewer/`) renders it.
+For agents, `query.unified` is usually the right default. `docs/mcp-tools-reference.md` has the full signature for each.
 
-### Do I have to run the pipeline?
-No. The MCP server works without ever touching the compiler. Pipeline is opt-in for users who want the Karpathy-style "compound knowledge" thesis realised.
+### What does `compile.run` actually do?
 
-### How often should I run it?
-Depends on your write rate. Rules of thumb:
-- Heavy note-taker (50+ new/edited notes per day): nightly hook.
-- Normal (10-20 per day): weekly hook.
-- Experimenting: run `python compiler/compile.py <vault>` on demand.
+Walks the vault, parses frontmatter and wikilinks, resolves aliases, builds the concept graph, writes the graph back to disk. Incremental by default -- reuses unchanged nodes. Takes ~3 seconds per 500 notes on a modern laptop.
 
 ---
 
-## Comparison & positioning
+## Limits and honest answers
 
-### How is this different from Obsidian's native CLI?
-Different layer. Native CLI proxies into a running Obsidian app; this MCP is filesystem-first and works headless. Full side-by-side: [[Obsidian-Native-CLI-Comparison]].
+### How big a vault does this handle?
 
-### How is this different from Obsidian Local REST API?
-Local REST API is the plugin transport Obsidian uses. It's the layer **below** the `obsidian` adapter. This repo ships that as one adapter among several; it is not the whole story.
+Reference testing: 500-2000 notes, sub-second for most operations, ~3 seconds for full compile. 10k+ notes have not been stress-tested. If you have that many, open an issue -- that is when we would want a real benchmark to cite here instead of a guess.
 
-### How is this different from `mcp-obsidian` (other MCP servers)?
-Most MCP servers for Obsidian are thin wrappers over Local REST API — they require Obsidian to be running. This one is headless-first: the filesystem adapter is the default path, and Obsidian is opt-in. It also ships the compile pipeline, persona skills, and the AI-Output sediment convention, which are not in plain Local-REST-API bridges.
+### Does it index the contents of my code blocks?
 
-### Why "LLM Wiki Bridge" as the brand but `obsidian-llm-wiki` as the slug?
-Brand and slug serve different purposes. The slug (`obsidian-llm-wiki`) is the identity key — npm scope, repo URL, clone path, `serverInfo.name`. Identity keys want stability, searchability, and predictability; we registered npm first and the slug has to stay consistent everywhere for GEO and install copy-paste. The brand ("LLM Wiki Bridge") is the conversational name — it flexes with the product's positioning without breaking every URL.
+The search operations index the text of the markdown file, so code blocks are searchable as strings. There is no AST-level understanding of the code -- `foo()` and `foo ( )` are different strings. For code-aware search, enable the optional `gitnexus` adapter for vaults that contain source trees.
+
+### Can two agents write to the vault at the same time?
+
+There is no write lock in v2.0.0. If you have two concurrent agents mutating the same file, you are on your own. The dry-run default reduces the blast radius; it does not prevent the footgun.
+
+### What happens if my vault has 500 MB of PDFs in it?
+
+The compiler ignores non-markdown files. PDFs do not get indexed. If you want PDF content in the graph, extract to markdown first and let the compiler pick it up.
+
+### Does it sync to my Obsidian graph view in real time?
+
+Only while the `obsidian-vault-bridge` plugin is running. Without the bridge, Obsidian sees file changes on its own file-watcher interval, not through this tool.
+
+---
+
+## Philosophy and positioning
+
+### Is this an Obsidian plugin?
+
+No. It is a headless MCP server. It can optionally cooperate with an Obsidian plugin (the separate `obsidian-vault-bridge` repo). See [[Rationale]] "Why not just an Obsidian plugin" for the long version.
+
+### Is this replacing grep / ripgrep?
+
+No. Grep is better at "find this exact string right now". This is better at "help an agent reason over the concept graph across 1000 notes". Use both. See [[Rationale]] #1.
+
+### Is this replacing a vector database?
+
+No. It is trying to get you to not reach for a vector database until you actually need one. When you do, enable the `memU` adapter.
+
+### Why six personas and not one?
+
+Because different queries want different tool-call patterns. `vault-librarian` reads and cites; `vault-curator` lints and prunes; `vault-historian` answers by date. Collapsing them into one persona either bloats the system prompt or loses the specialization. The personas are opinionated wrappers over the same underlying MCP surface -- if you want to build your own, the surface is the contract.
+
+### Is the product positioning going to change?
+
+Probably. Specifically: the sibling `obsidian-vault-bridge` repo is being repositioned to absorb more plugin-mediated commands. If that holds, several of the "obsidian adapter is thin" claims in this wiki will need rewriting. See [[Rationale]] "Product drift we are watching".
 
 ---
 
 ## Troubleshooting
 
-### `No vault-mind.yaml found and VAULT_MIND_VAULT_PATH not set`
-Either point the env var at your vault, or drop a `vault-mind.yaml` next to the server (or one directory up). Env var wins. The `setup` / `setup.ps1` script walks you through this.
+### `./setup` printed a path but nothing else happened
 
-### `Extension bundle not found: .../vector.tar.gz`
-Pre-v2.0.0 bug — the pglite `vector.tar.gz` extension path resolved wrong because esbuild inlined the module. Fixed by externalising `@electric-sql/pglite`. Rebuild: `cd mcp-server && npm run rebuild`. If you're on v2.0.0 and still seeing this, open an issue — should not be reachable.
+That is expected -- setup only copies skills into your host's skills directory and prints the `.mcp.json` snippet you need to register. Restart your agent host after that so the MCP registration takes effect.
 
-### Tool call returns empty results but I know the note exists
-Three checks:
-1. Did you point the vault at the right root? Run `vault.stat` with `path: "."` — it prints the resolved root.
-2. Is the file actually `.md`? The filesystem adapter indexes `.md` extensions only.
-3. Is it inside a protected dir (`.obsidian`, `.trash`, `.git`, `node_modules`)? Those are hard-blocked by design.
+### The agent says "vault.search is not a valid tool"
 
-### My commit got rejected by lint-python CI
-The compiler uses `ruff` with `line-length=120` and `per-file-ignores = { "tests/*.py" = ["E501"] }`. Run `ruff check compiler/` locally before pushing.
+Your agent host has not reloaded its MCP config. Restart the host. If it still fails, check that `.mcp.json` lists this server and that the stdio command resolves.
+
+### `compile.run` crashes on my vault
+
+Open an issue with the first line of the traceback and, if possible, the offending filename. The compiler is zero-dep Python; traces are readable.
+
+### My writes are not landing
+
+Check `dryRun`. It defaults to `true`. If you expected a write to hit disk and it did not, it was a dry-run. Pass `dryRun: false` explicitly.
+
+### I cloned the repo and ran setup, but my host cannot find the skills
+
+`./setup --host <name>` copies a 1.6 MB curated bundle to `<host-skills-dir>/obsidian-llm-wiki/`. If `<name>` is wrong or the host writes to a non-standard directory, the copy goes nowhere. Re-run with the right `--host`.
 
 ---
 
 ## Contributing
 
-### Where do I open an issue?
-https://github.com/2233admin/obsidian-llm-wiki/issues — use labels. For design questions, prefer Discussions: https://github.com/2233admin/obsidian-llm-wiki/discussions
+### Where should I file a bug?
 
-### Where do I read deferred work?
-[`docs/ICEBOX.md`](https://github.com/2233admin/obsidian-llm-wiki/blob/main/docs/ICEBOX.md) — 2026-04-20 persona + MCP audit (11 items open, 1 closed), bridge v2 architecture (separate repo), and P2/P3 carry-forward.
+GitHub issues on `2233admin/obsidian-llm-wiki`. One issue per bug; attach a minimal vault reproducer if possible.
 
-### How do I propose a new persona?
-Open a Discussion. A persona = a skill file under `skills/` with a clear verb, a tool-selection policy, and one example workflow. Server changes are not required for new personas.
+### Where should I file a FAQ question that this page does not answer?
 
-### How do I propose a new adapter?
-Open an issue first so we can talk about the contract (capability list, weight range, failure mode). Adapters register themselves in `mcp-server/src/adapters/registry.ts` and follow the `AdapterAPI` interface.
+Also GitHub issues, labeled `faq`. The FAQ is under-specified on purpose until real questions surface.
+
+### Can I add an adapter?
+
+Yes. See [[Adapter-Spec]] "Adding a new adapter". Five-step recipe. The capability declaration is the important part -- it lets the registry know which operations your adapter services.
+
+---
+
+## See also
+
+- [[Home]] -- page map.
+- [[Architecture]] -- if the answer you want is "how does it work under the hood".
+- [[Rationale]] -- if the answer you want is "why is it shaped this way".
+- [[Adapter-Spec]] -- adapter contract, capability matrix, failure modes.
+- `README.md` -- the 30-second pitch and the example prompts.
+- `docs/GUIDE.md` -- the long-form user guide.
