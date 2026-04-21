@@ -10,8 +10,8 @@ Repo: https://github.com/2233admin/obsidian-llm-wiki
 
 - **Architecture** — four layers, adapter registry, compile pipeline, scheduler
 - **Design-Rationale** — headless-first, adapt-over-build, AI-Output sediment, safety gradient
-- **Obsidian-Native-CLI-Comparison** — when to reach for each (coming)
-- **FAQ** — common questions (coming)
+- **Obsidian-Native-CLI-Comparison** — when to reach for each
+- **FAQ** — common questions
 
 ## Repo-hosted docs (authoritative)
 
