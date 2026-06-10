@@ -16,6 +16,7 @@ Recipes are content collectors. Each recipe ingests from one external source (a 
 | `gmail-to-vault` | Gmail inbox filters | Thread-per-note with quoted-chain trimming. |
 | `linear-to-vault` | Linear issues / projects | Per-issue note with state + comments. |
 | `napcat-to-vault` | NapCat QQ bot chats | Per-session summary note. |
+| `notebooklm-to-vault` | Google NotebookLM (bidirectional, experimental) | Cited answers in `00-Inbox/NotebookLM/`, reports in `Research/NotebookLM/`. |
 | `voile-to-vault` | Voile research platform | Research run note with artefacts. |
 | `wechatmsg-to-vault` | WeChat message export | Per-contact or per-group summary. |
 | `weflow-to-vault` | WeFlow workflow runs | Per-run note with inputs and outputs. |
